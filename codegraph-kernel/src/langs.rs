@@ -56,15 +56,31 @@ extern "C" {
 extern "C" {
     fn tree_sitter_terraform() -> *const ();
 }
+// Vendored solidity grammar (build.rs-compiled C — JoranHonig b239a95f, the
+// revision tree-sitter-wasms 0.1.13 pins; see grammars/solidity).
+extern "C" {
+    fn tree_sitter_solidity() -> *const ();
+}
+// Vendored objc grammar (build.rs-compiled C — tree-sitter-objc 2.1.0's
+// parser.c, the wasm's revision; the 2.1.0 crate pins tree-sitter 0.20; see
+// grammars/objc and the objc checklist).
+extern "C" {
+    fn tree_sitter_objc() -> *const ();
+}
 
 /// Languages this kernel binary can extract (reported by contractInfo;
 /// TS-side routing policy decides what actually routes).
-pub const LANGUAGES: [&str; 23] = [
+pub const LANGUAGES: [&str; 28] = [
     "typescript", "tsx", "javascript", "jsx", "java", "python", "go", "c", "cpp", "rust",
     "csharp", "ruby", "php", "swift", "kotlin", "r", "lua", "luau", "scala", "dart",
     "nix",
     "vbnet",
     "terraform",
+    "arkts",
+    "solidity",
+    "erlang",
+    "objc",
+    "pascal",
 ];
 
 pub fn grammar_for(language: &str) -> Option<Language> {
@@ -142,6 +158,27 @@ pub fn grammar_for(language: &str) -> Option<Language> {
         "terraform" => {
             Some(unsafe { tree_sitter_language::LanguageFn::from_raw(tree_sitter_terraform) }.into())
         }
+        // crate =0.2.0: the sources of the npm 0.2.0 release the shipped wasm
+        // is the artifact of (parser.c bbee17f3…, scanner.c 07d8c0ab…; tables
+        // identical to the wasm's — arkts checklist §Grammar provenance).
+        "arkts" => Some(tree_sitter_arkts::LANGUAGE.into()),
+        // JoranHonig b239a95f vendored C compiled in build.rs, the revision
+        // the shipped tree-sitter-wasms wasm pins (table-identical).
+        "solidity" => {
+            Some(unsafe { tree_sitter_language::LanguageFn::from_raw(tree_sitter_solidity) }.into())
+        }
+        // Milestone 1 (Rust port): crate =0.19.0, sha-identical to the
+        // WhatsApp/tree-sitter-erlang 0.19 tag the vendored wasm was built
+        // from (erlang checklist §Grammar prep).
+        "erlang" => Some(tree_sitter_erlang::LANGUAGE.into()),
+        // tree-sitter-objc 2.1.0's parser.c (ABI 14) compiled in build.rs, the
+        // revision tree-sitter-wasms 0.1.13 built its wasm from.
+        "objc" => {
+            Some(unsafe { tree_sitter_language::LanguageFn::from_raw(tree_sitter_objc) }.into())
+        }
+        // crate =0.10.2: its parser.c is Isopod/tree-sitter-pascal 042119e's,
+        // the revision the vendored wasm was built from (table-identical).
+        "pascal" => Some(tree_sitter_pascal::LANGUAGE.into()),
         _ => None,
     }
 }

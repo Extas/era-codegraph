@@ -40,6 +40,11 @@ const GRAMMAR_LANGUAGES: Language[] = ['typescript', 'tsx', 'javascript', 'java'
   'nix',
   'vbnet',
   'terraform',
+  'arkts',
+  'solidity',
+  'erlang',
+  'objc',
+  'pascal',
 ];
 
 describe.skipIf(!kernelBuilt)('kernel↔wasm grammar parity', () => {

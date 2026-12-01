@@ -56,6 +56,10 @@ mod tsjs;
 mod nix;
 mod vbnet;
 mod terraform;
+mod solidity;
+mod erlang;
+mod objc;
+mod pascal;
 
 use napi::bindgen_prelude::*;
 use napi_derive::napi;
@@ -233,12 +237,17 @@ pub fn cfnptr_strip_c(text: String) -> String {
     String::from_utf8_lossy(&cfnptr::strip_c(text.as_bytes())).into_owned()
 }
 
+/// `source_as_written`: the file's text before the language's preParse, passed
+/// only when preParse changed it. Only the Pascal walker reads it (its
+/// signatures read the source as written, `signatureAsWritten`); with it
+/// absent every language extracts exactly as before.
 #[napi]
 pub fn extract_file(
     file_path: String,
     content: String,
     language: String,
     parse_budget_ms: Option<u32>,
+    source_as_written: Option<String>,
 ) -> Result<ExtractBuffers> {
     // The whole walk runs under the stack guard (stack.rs, #1581): a file
     // nested deeply enough to overflow this thread's stack comes back as a
@@ -267,6 +276,11 @@ pub fn extract_file(
         "nix" => nix::extract(&file_path, &content),
         "vbnet" => vbnet::extract(&file_path, &content),
         "terraform" => terraform::extract(&file_path, &content),
+        "arkts" => tsjs::extract(&file_path, &content, &language),
+        "solidity" => solidity::extract(&file_path, &content),
+        "erlang" => erlang::extract(&file_path, &content),
+        "objc" => objc::extract(&file_path, &content),
+        "pascal" => pascal::extract(&file_path, &content, source_as_written.as_deref()),
         _ => tsjs::extract(&file_path, &content, &language),
     }))
     .map_err(Error::from_reason)?;
