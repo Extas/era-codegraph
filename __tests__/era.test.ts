@@ -8,6 +8,7 @@
  * script for the size cap is generated there, so no large file is committed.
  */
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
+import { execFileSync } from 'node:child_process';
 import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
@@ -15,8 +16,11 @@ import { CodeGraph } from '../src';
 import type { Edge, Node } from '../src/types';
 import { ToolHandler } from '../src/mcp/tools';
 import { validateAnswerFiles } from '../src/mcp/answer-freshness';
-import { extractEraCsv, getEraProfile } from '../src/era';
+import { extractEraBasic, extractEraCsv, getEraProfile, isEraBuild } from '../src/era';
 import { decodeSourceBytes, readSourceText } from '../src/file-limits';
+import { describeSynthesizedHop } from '../src/graph/synthesized-hop';
+import { runUpgrade, type UpgradeDeps } from '../src/upgrade';
+import { updateCheckDisabled } from '../src/upgrade/update-check';
 
 const FIXTURE = path.join(__dirname, 'fixtures', 'era-game');
 const BIG = 'ERB/KOJO_BIG.ERB';
@@ -106,7 +110,14 @@ describe('Era (Emuera) contract', () => {
     // TRYCALLFORM COM_ABLE{ARG}(TARGET): the argument list is stripped before
     // matching, and patch/ERB's @COM_ABLE102 is no candidate.
     expect(calls.map((e) => cg.getNode(e.target)?.name).sort()).toEqual(['COM_ABLE100', 'COM_ABLE101']);
-    for (const e of calls) expect(e).toMatchObject({ provenance: 'heuristic', metadata: { candidates: 2 } });
+    for (const e of calls) {
+      expect(e).toMatchObject({ provenance: 'heuristic', metadata: { candidates: 2 } });
+      expect(describeSynthesizedHop(e)).toEqual({
+        summary: 'FORM call `COM_ABLE*`',
+        detail: ', 2 candidates',
+        registeredAt: undefined,
+      });
+    }
   });
 
   it('records branches:N, random and dynamic-dispatch:N in function decorators', () => {
@@ -243,4 +254,80 @@ describe('Era source facts across indexing lifetimes', () => {
     const result = await new ToolHandler(graph).execute('codegraph_node', { file: 'ERB/oversize.erb' });
     expect(JSON.stringify(result)).toMatch(/could not read|too large|limit/i);
   }, 120_000);
+
+  it('stores only a SHA-256 profile digest for Era projects and leaves non-Era projects untouched', async () => {
+    const eraGraph = await index(game('10,KNOWN\n', '@PROBE\nRETURN 1\n'));
+    const stored = eraGraph.queries.getMetadata('era_profile');
+    expect(stored).toMatch(/^[0-9a-f]{64}$/);
+
+    const tsRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'era-non-era-'));
+    roots.push(tsRoot);
+    fs.writeFileSync(path.join(tsRoot, 'index.ts'), 'export const x = 1;\n');
+    const prior = process.env.CODEGRAPH_ERA_PROFILE;
+    process.env.CODEGRAPH_ERA_PROFILE = path.join(tsRoot, 'missing-profile.json');
+    try {
+      const tsGraph = await CodeGraph.init(tsRoot);
+      graphs.push(tsGraph);
+      await tsGraph.indexAll();
+      await tsGraph.sync();
+      expect(tsGraph.queries.getMetadata('era_profile')).toBeNull();
+    } finally {
+      if (prior === undefined) delete process.env.CODEGRAPH_ERA_PROFILE;
+      else process.env.CODEGRAPH_ERA_PROFILE = prior;
+    }
+  }, 120_000);
+
+  it('respects Emuera backslash escapes inside FORM strings', () => {
+    const extracted = extractEraBasic(
+      'ERB/escape.erb',
+      '@RATE\nPRINTFORML 成功率 {ABL:顺从}\\% ～ {ABL:技巧}\\%\n',
+    );
+    expect(extracted.unresolvedReferences.map(r => r.referenceName).sort()).toEqual([
+      'ERA::REF::ABL:技巧',
+      'ERA::REF::ABL:顺从',
+    ]);
+  });
+
+  it('disables upstream update checks and refuses codegraph upgrade on -era builds', async () => {
+    expect(isEraBuild('1.6.2-era')).toBe(true);
+    expect(isEraBuild('1.6.2-era.61b645ef')).toBe(true);
+    expect(isEraBuild('1.6.2')).toBe(false);
+    expect(updateCheckDisabled({}, '1.6.2-era')).toBe(true);
+    expect(updateCheckDisabled({}, '1.6.2')).toBe(false);
+
+    const errors: string[] = [];
+    const deps: UpgradeDeps = {
+      currentVersion: '1.6.2-era',
+      method: { kind: 'bundle', os: 'windows', bundleRoot: 'C:\\codegraph\\current', installDir: 'C:\\codegraph' },
+      resolveLatest: async () => 'v9.9.9',
+      run: () => 0,
+      capture: () => null,
+      hasCommand: () => true,
+      log: () => {},
+      warn: () => {},
+      error: (m) => errors.push(m),
+      platform: 'win32',
+      wirePromptHook: async () => false,
+    };
+    expect(await runUpgrade({}, deps)).toBe(1);
+    expect(errors[0]).toContain('scripts/era/deploy.ps1');
+  });
+
+  it('keeps built file-limits and index entry points free of Era extractors and profile JSON at load time', () => {
+    const dist = path.resolve(__dirname, '../dist');
+    const script = `
+      const fl = require(${JSON.stringify(path.join(dist, 'file-limits.js'))});
+      fl.sourceSizeLimit('src/index.ts');
+      fl.decodeSourceBytes(Buffer.from('const x = 1;\\n'), 'src/index.ts');
+      require(${JSON.stringify(path.join(dist, 'index.js'))});
+      const loaded = Object.keys(require.cache).map(k => k.replace(/\\\\/g, '/'));
+      console.log(JSON.stringify({
+        erb: loaded.some(k => k.endsWith('/era/erb.js')),
+        csv: loaded.some(k => k.endsWith('/era/csv.js')),
+        profileJson: loaded.some(k => k.endsWith('/era/profiles/emuera-1824-ee55.json')),
+      }));
+    `;
+    const out = JSON.parse(execFileSync(process.execPath, ['-e', script], { encoding: 'utf8' }));
+    expect(out).toEqual({ erb: false, csv: false, profileJson: false });
+  });
 });

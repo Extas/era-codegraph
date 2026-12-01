@@ -41,6 +41,10 @@ const IDENT = `[${ID_START}][${ID_PART}]*`;
 const FUNCTION_RE = new RegExp(`^@\\s*(${IDENT})\\s*(?:\\(([^)]*)\\))?`);
 const LABEL_RE = new RegExp(`^\\$\\s*(${IDENT})`);
 const DIRECTIVE_RE = /^#\s*([A-Za-z_][A-Za-z0-9_]*)\s*(.*)$/;
+const MACRO_RE = new RegExp(`^(${IDENT})\\s*(.*)$`);
+const HEAD_IDENT_RE = new RegExp(`^(${IDENT})`);
+const LEADING_IDENT_RE = new RegExp(`^\\s*(${IDENT})`);
+const INCDEC_RE = new RegExp(`^\\s*(${IDENT}(?::[^\\s]+)*)\\s*(\\+\\+|--)\\s*$`);
 /**
  * An index token: everything up to the next delimiter.
  *
@@ -405,7 +409,7 @@ export function extractEraBasic(filePath: string, source: string): ExtractionRes
    * declared it.
    */
   function declareMacro(line: PreparedLine, rest: string): void {
-    const match = rest.match(new RegExp(`^(${IDENT})\\s*(.*)$`));
+    const match = rest.match(MACRO_RE);
     if (!match) return;
     const name = match[1]!;
     const qualifiedName = qualifyVariable(name);
@@ -460,7 +464,7 @@ export function extractEraBasic(filePath: string, source: string): ExtractionRes
     if (!scope) return;
     const code = line.code;
 
-    const headMatch = code.match(new RegExp(`^(${IDENT})`));
+    const headMatch = code.match(HEAD_IDENT_RE);
     const head = headMatch?.[1];
     const afterHead = head ? code.slice(head.length) : '';
     // `name(...)` with no space is an expression statement calling a
@@ -603,18 +607,49 @@ export function extractEraBasic(filePath: string, source: string): ExtractionRes
   function isStringAssignment(lhs: string): boolean {
     const trimmed = lhs.trimEnd();
     if (trimmed.endsWith("'")) return false;
-    const match = trimmed.match(new RegExp(`^\\s*(${IDENT})`));
+    const match = trimmed.match(LEADING_IDENT_RE);
     if (!match) return false;
     const name = match[1]!;
     if (stringNames.has(name)) return true;
     return profileIndex.variables.get(name)?.valueType === 'string';
   }
 
-  /** Concatenate every `{expr}` and `%expr%` hole in a FORM string. */
+  /**
+   * Concatenate every unescaped `{expr}` and `%expr%` hole in a FORM string.
+   * Emuera escapes literal `%`/`{`/`}` with `\` (e.g. `PRINTFORML {A}\% ～ {B}\%`).
+   */
   function formInterpolations(text: string): string {
     const parts: string[] = [];
-    for (const m of text.matchAll(/\{([^{}]*)\}|%([^%]*)%/g)) {
-      parts.push(m[1] ?? m[2] ?? '');
+    let braceDepth = 0;
+    let braceStart = -1;
+    let percentStart = -1;
+    for (let i = 0; i < text.length; i++) {
+      const ch = text[i]!;
+      if (ch === '\\') {
+        i++;
+        continue;
+      }
+      if (percentStart >= 0) {
+        if (ch === '%') {
+          parts.push(text.slice(percentStart, i));
+          percentStart = -1;
+        }
+        continue;
+      }
+      if (braceDepth > 0) {
+        if (ch === '{') braceDepth++;
+        else if (ch === '}' && --braceDepth === 0) {
+          parts.push(text.slice(braceStart, i));
+          braceStart = -1;
+        }
+        continue;
+      }
+      if (ch === '{') {
+        braceDepth = 1;
+        braceStart = i + 1;
+      } else if (ch === '%') {
+        percentStart = i + 1;
+      }
     }
     return parts.join(' , ');
   }
@@ -716,21 +751,33 @@ export function extractEraBasic(filePath: string, source: string): ExtractionRes
       }
     }
     // `X++` / `X--` read and write in one token.
-    const incdec = code.match(new RegExp(`^\\s*(${IDENT}(?::[^\\s]+)*)\\s*(\\+\\+|--)\\s*$`));
+    const incdec = code.match(INCDEC_RE);
     if (incdec) return { lhs: incdec[1]!, rhs: '', compound: true };
     return null;
   }
 
-  /** Index of the first `(` outside `{…}`/`%…%` holes, or -1. */
+  /** Index of the first `(` outside unescaped `{…}`/`%…%` holes, or -1. */
   function topLevelParenOutsideHoles(text: string): number {
-    let inBrace = false;
+    let braceDepth = 0;
     let inPercent = false;
     for (let i = 0; i < text.length; i++) {
       const ch = text[i]!;
-      if (ch === '{') inBrace = true;
-      else if (ch === '}') inBrace = false;
-      else if (ch === '%') inPercent = !inPercent;
-      else if (ch === '(' && !inBrace && !inPercent) return i;
+      if (ch === '\\') {
+        i++;
+        continue;
+      }
+      if (inPercent) {
+        if (ch === '%') inPercent = false;
+      } else if (braceDepth > 0) {
+        if (ch === '{') braceDepth++;
+        else if (ch === '}') braceDepth--;
+      } else if (ch === '{') {
+        braceDepth = 1;
+      } else if (ch === '%') {
+        inPercent = true;
+      } else if (ch === '(') {
+        return i;
+      }
     }
     return -1;
   }

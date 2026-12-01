@@ -31,6 +31,7 @@ import * as path from 'path';
 import * as https from 'https';
 import { spawnSync } from 'child_process';
 import { ansiColorsEnabled } from '../ui/color';
+import { isEraBuild } from '../era/source';
 
 export const REPO = 'colbymchenry/codegraph';
 export const NPM_PACKAGE = '@colbymchenry/codegraph';
@@ -419,6 +420,10 @@ export function reindexAdvisory(): string {
  */
 export async function runUpgrade(opts: UpgradeOptions, deps: UpgradeDeps): Promise<number> {
   const { currentVersion, method } = deps;
+  if (isEraBuild(currentVersion)) {
+    deps.error('Era fork build: update it with scripts/era/deploy.ps1 from the fork checkout.');
+    return 1;
+  }
 
   // Resolve the target version (pinned or latest).
   let latest: string;

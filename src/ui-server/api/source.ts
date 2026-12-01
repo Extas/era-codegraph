@@ -39,7 +39,7 @@ import * as path from 'path';
 import type { FileRecord } from '../../types';
 import type { CodeGraph } from '../../index';
 import { resolveProjectFile } from '../security';
-import { indexedHashInput, decodeSourceBytes } from '../../file-limits';
+import { indexedHashInput, decodeSourceBytes, sourceSizeLimit } from '../../file-limits';
 import { highlightLines, type HighlightResult } from '../highlight';
 import { ApiError, badRequest, intParam, notFound, textParam } from './respond';
 
@@ -250,7 +250,7 @@ export function readFileShape(
   }
   try {
     const stats = fs.statSync(absolute);
-    if (stats.size > MAX_SOURCE_BYTES) {
+    if (stats.size > Math.max(MAX_SOURCE_BYTES, sourceSizeLimit(storedPath))) {
       return { drift: false, totalLines: null, reason: 'The file is too large to read here.' };
     }
     const content = decodeSourceBytes(fs.readFileSync(absolute), storedPath);
@@ -380,7 +380,7 @@ export async function buildSource(
       reason: 'The file is in the index but no longer on disk.',
     };
   }
-  if (stats.size > MAX_SOURCE_BYTES) {
+  if (stats.size > Math.max(MAX_SOURCE_BYTES, sourceSizeLimit(base.file))) {
     throw badRequest(
       `${base.file} is ${Math.round(stats.size / 1024 / 1024)} MB — too large to serve as source.`
     );

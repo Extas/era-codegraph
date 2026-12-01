@@ -1,6 +1,6 @@
+import { createHash } from 'crypto';
 import * as fs from 'fs';
 import * as path from 'path';
-import defaultProfile from './profiles/emuera-1824-ee55.json';
 /**
  * Era engine profile: the declared dialect of one Emuera build.
  *
@@ -106,6 +106,8 @@ export interface EraEngineProfile {
 /** Indexed views of a profile, built once and shared by every extractor. */
 export interface EraProfileIndex {
   profile: EraEngineProfile;
+  /** SHA-256 hex digest of the canonical profile JSON, stored in index metadata. */
+  digest: string;
   /** Variable name -> definition. */
   variables: Map<string, EraVariable>;
   /** Instruction name -> definition. */
@@ -137,7 +139,16 @@ export interface EraProfileIndex {
 
 /** Wildcard CSVs describe instance data, not ontology. */
 const NON_ONTOLOGY_CSV = /\*/;
+let bundledProfile: { raw: string; profile: EraEngineProfile } | null = null;
 let cached: { signature: string; index: EraProfileIndex } | null = null;
+
+function loadBundledProfile(): { raw: string; profile: EraEngineProfile } {
+  if (bundledProfile) return bundledProfile;
+  const bundledPath = path.join(__dirname, 'profiles', 'emuera-1824-ee55.json');
+  const raw = fs.readFileSync(bundledPath, 'utf8');
+  bundledProfile = { raw, profile: JSON.parse(raw) as EraEngineProfile };
+  return bundledProfile;
+}
 
 /** Reload an external profile when its file changes; extraction shares its indexed view. */
 export function getEraProfile(): EraProfileIndex {
@@ -148,27 +159,35 @@ export function getEraProfile(): EraProfileIndex {
   const stat = requested ? fs.statSync(requested) : null;
   const signature = requested ? `${requested}\0${stat!.mtimeMs}\0${stat!.ctimeMs}\0${stat!.size}` : 'bundled';
   if (cached?.signature === signature) return cached.index;
-  let profile = defaultProfile as EraEngineProfile;
+  let profile: EraEngineProfile;
+  let raw: string;
   if (requested) {
     try {
-      profile = JSON.parse(fs.readFileSync(requested, 'utf8')) as EraEngineProfile;
+      raw = fs.readFileSync(requested, 'utf8');
+      profile = JSON.parse(raw) as EraEngineProfile;
     } catch (error) {
       throw new Error(
         'Era engine profile could not be read from ' + requested + ': ' +
         (error instanceof Error ? error.message : String(error))
       );
     }
+  } else {
+    ({ raw, profile } = loadBundledProfile());
   }
   if (profile.schemaVersion !== 1) {
     throw new Error('Era engine profile has unsupported schemaVersion ' + profile.schemaVersion);
   }
-  const index = indexProfile(profile);
+  const digest = createHash('sha256').update(raw).digest('hex');
+  const index = indexProfile(profile, digest);
   cached = { signature, index };
   return index;
 }
 
 /** Build the lookup maps every extractor and the resolver share. */
-export function indexProfile(profile: EraEngineProfile): EraProfileIndex {
+export function indexProfile(
+  profile: EraEngineProfile,
+  digest: string = createHash('sha256').update(JSON.stringify(profile)).digest('hex'),
+): EraProfileIndex {
   const variables = new Map<string, EraVariable>();
   for (const v of profile.variables) variables.set(v.name, v);
 
@@ -196,6 +215,7 @@ export function indexProfile(profile: EraEngineProfile): EraProfileIndex {
 
   return {
     profile,
+    digest,
     variables,
     instructions,
     methods,

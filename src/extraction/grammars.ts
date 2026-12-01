@@ -11,7 +11,7 @@ import * as fs from 'fs';
 import * as fsp from 'fs/promises';
 import { Parser, Language as WasmLanguage } from 'web-tree-sitter';
 import { ExtractionError, Language } from '../types';
-import { detectEraLanguage, isEraSourceFile, isEraLanguage } from '../era';
+import { detectEraLanguage, isEraSourceFile, isEraLanguage } from '../era/source';
 
 export type GrammarLanguage = Exclude<Language, 'svelte' | 'vue' | 'astro' | 'liquid' | 'razor' | 'yaml' | 'twig' | 'xml' | 'properties' | 'unknown' | 'erabasic' | 'eracsv'>;
 

@@ -6,17 +6,18 @@
  * symbol, and these prefixes exist only to keep the three layers from colliding
  * with each other and with symbols from other languages in the same index.
  *
- *   ERA::CSV::<file>              an ontology CSV table
- *   ERA::SLOT::<VAR>:<index>      one named row of that table
+ *   ERA::GAME::<key>              a GameBase.csv identity entry
+ *   ERA::CHARA::<id>              a Chara*.csv character sheet module
+ *   ERA::SLOT::<VAR>:<index>      one named row of an ontology CSV table
  *   ERA::VAR::<name>              a built-in or `#DIM`-declared global variable
  *   ERA::FN::<name>               an `@FUNCTION`
  *   ERA::LOCAL::<fn>::<name>      a `#DIM` inside a function
  *   ERA::LABEL::<fn>::<name>      a `$LABEL` inside a function
  *
- * Extraction emits references in two forms, both resolved by the Era resolver:
+ * Extraction emits references in two forms, both claimed by the Era resolver:
  *
  *   ERA::REF::<name>[:<idx>…]     a variable access, index chain verbatim
- *   ERA::DYN::<prefix>            a call whose target name is built at run time
+ *   ERA::DYN::<prefix>|<suffix>   a call whose target name is built at run time
  *
  * The index chain stays verbatim because the extractor works one file at a time
  * and cannot know whether `顺从` is an Abl.csv row: that binding needs the CSV
@@ -24,8 +25,10 @@
  */
 
 export const ERA_PREFIX = 'ERA::';
+export const DYNAMIC_CALL_PREFIX = 'ERA::DYN::';
 
-export const qualifyCsv = (fileName: string): string => `ERA::CSV::${fileName}`;
+export const qualifyGameIdentity = (key: string): string => `ERA::GAME::${key}`;
+export const qualifyChara = (id: number | string): string => `ERA::CHARA::${id}`;
 export const qualifySlot = (variable: string, index: number | string): string =>
   `ERA::SLOT::${variable}:${index}`;
 export const qualifyVariable = (name: string): string => `ERA::VAR::${name}`;
@@ -60,14 +63,11 @@ export function parseVariableRef(referenceName: string): { variable: string; ind
 
 /** Recover the literal prefix and suffix from a dynamic-call reference name. */
 export function parseDynamicCallRef(referenceName: string): { prefix: string; suffix: string } | null {
-  if (!referenceName.startsWith('ERA::DYN::')) return null;
-  const rest = referenceName.slice('ERA::DYN::'.length);
+  if (!referenceName.startsWith(DYNAMIC_CALL_PREFIX)) return null;
+  const rest = referenceName.slice(DYNAMIC_CALL_PREFIX.length);
   const bar = rest.indexOf('|');
   if (bar < 0) return rest ? { prefix: rest, suffix: '' } : null;
   const prefix = rest.slice(0, bar);
   if (!prefix) return null;
   return { prefix, suffix: rest.slice(bar + 1) };
 }
-
-/** Prefix every dynamic-call reference name starts with. */
-export const DYNAMIC_CALL_PREFIX = 'ERA::DYN::';

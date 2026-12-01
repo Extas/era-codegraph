@@ -3,7 +3,7 @@ import { createReadStream } from 'fs';
 import { stat } from 'fs/promises';
 import { sourceSizeLimit, oversizeStamp, decodeSourceBytes } from '../file-limits';
 import { validatePathWithinRoot } from '../utils';
-import { isEraSourceFile } from '../era';
+import { isEraSourceFile } from '../era/source';
 
 export interface AnswerFile {
   path: string;

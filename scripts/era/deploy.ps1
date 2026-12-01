@@ -1,6 +1,6 @@
 <#
-Build and install the Era fork on Windows x64 (Node and Cargo/MSVC required).
-Run: pwsh scripts/era/deploy.ps1 [-InstallRoot C:\path\to\codegraph]
+Build and install the Era fork on Windows x64 (Node >=22.13 <25 and Cargo/MSVC required).
+Run: pwsh scripts/era/deploy.ps1 [-InstallRoot C:\path\to\codegraph] [-NodePath C:\path\to\node.exe]
 Writes directly to current/lib-era and replaces existing files.
 CARGO_TARGET_DIR can place/cache Rust build output outside the repository.
 #>
@@ -16,19 +16,30 @@ $repo = Split-Path (Split-Path $PSScriptRoot -Parent) -Parent
 $previousPath = $env:PATH
 Push-Location $repo
 try {
-    $node = (Get-Item $NodePath).FullName
+    $node = [IO.Path]::GetFullPath((Get-Item $NodePath).FullName)
     & $node -e "const [major,minor]=process.versions.node.split('.').map(Number); if(major<22 || (major===22 && minor<13) || major>=25) { console.error('ERA deployment needs Node >=22.13 and <25; select it with -NodePath.'); process.exit(1); } require('node:sqlite');"
-    # npm/npx and their child workers must use the same runtime we bundle.
-    # This is process-local and is restored on every exit, not a system PATH edit.
-    $env:PATH = "$(Split-Path $node -Parent);$previousPath"
+
+    $nodeDir = Split-Path $node -Parent
+    $npmCli = Join-Path $nodeDir 'node_modules/npm/bin/npm-cli.js'
+    if (-not (Test-Path $npmCli)) {
+        $npmCmd = (Get-Command npm.cmd -CommandType Application).Source
+        $npmCli = Join-Path (Split-Path $npmCmd -Parent) 'node_modules/npm/bin/npm-cli.js'
+    }
+    if (-not (Test-Path $npmCli)) {
+        throw "Could not locate npm-cli.js alongside $node or system npm."
+    }
+
+    # Drive npm-cli.js and tsc directly through $node so Windows npm.cmd cannot
+    # switch back to a different %~dp0\node.exe on machines with Node 25+.
+    $env:PATH = "$nodeDir;$previousPath"
     $package = Get-Content package.json -Raw | ConvertFrom-Json
     $version = "$($package.version)-era"
     $current = Join-Path ([IO.Path]::GetFullPath($InstallRoot)) 'current'
     $lib = Join-Path $current 'lib-era'
 
-    npm ci
-    npx tsc
-    npm run copy-assets
+    & $node $npmCli ci
+    & $node ./node_modules/typescript/bin/tsc
+    & $node $npmCli run copy-assets
 
     $targetDir = if ($env:CARGO_TARGET_DIR) {
         [IO.Path]::GetFullPath($env:CARGO_TARGET_DIR)
@@ -41,7 +52,7 @@ try {
     Copy-Item package.json, package-lock.json -Destination $lib -Force
     Push-Location $lib
     try {
-        npm ci --omit=dev --ignore-scripts
+        & $node $npmCli ci --omit=dev --ignore-scripts
         Remove-Item package-lock.json
         $package.version = $version
         $package | ConvertTo-Json -Depth 100 | Set-Content package.json -Encoding utf8NoBOM
@@ -51,7 +62,10 @@ try {
 
     $bin = Join-Path $current 'bin'
     New-Item -ItemType Directory -Path $bin -Force | Out-Null
-    Copy-Item $node (Join-Path $current 'node.exe') -Force
+    $destNode = [IO.Path]::GetFullPath((Join-Path $current 'node.exe'))
+    if ($node -ne $destNode) {
+        Copy-Item $node $destNode -Force
+    }
     $cmd = '@"%~dp0..\node.exe" --liftoff-only --disable-warning=ExperimentalWarning "%~dp0..\lib-era\dist\bin\codegraph.js" %*'
     [IO.File]::WriteAllText((Join-Path $bin 'codegraph.cmd'), $cmd + "`r`n", [Text.UTF8Encoding]::new($false))
     $sh = @'

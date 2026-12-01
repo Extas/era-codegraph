@@ -131,16 +131,14 @@ export const eraResolver: FrameworkResolver = {
    * mounted.
    */
   detect(context: ResolutionContext): boolean {
-    getEraProfile();
-    let sawScript = false;
     for (const file of context.getAllFiles()) {
       const lower = file.toLowerCase();
       if (lower.endsWith('.erb') || lower.endsWith('.erh')) {
-        sawScript = true;
-        break;
+        getEraProfile();
+        return true;
       }
     }
-    return sawScript;
+    return false;
   },
 
   /**
@@ -153,8 +151,6 @@ export const eraResolver: FrameworkResolver = {
   },
 
   resolve(ref: UnresolvedRef, context: ResolutionContext): ResolvedRef | null {
-    const index = slotsFor(context).profile;
-
     if (ref.referenceName.startsWith('ERA::FN::')) {
       const target = firstNode(context.getNodesByQualifiedName(ref.referenceName));
       return target ? resolved(ref, target, 0.95) : null;
@@ -165,7 +161,7 @@ export const eraResolver: FrameworkResolver = {
 
     const variableRef = parseVariableRef(ref.referenceName);
     if (!variableRef) return null;
-    return resolveVariable(ref, variableRef, context, index);
+    return resolveVariable(ref, variableRef, context, getEraProfile());
   },
 };
 

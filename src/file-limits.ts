@@ -1,6 +1,6 @@
 import * as fs from 'fs';
 import * as fsp from 'fs/promises';
-import { eraSourceSizeLimit, isEraSourceFile, getEraProfile } from './era';
+import { decodeEraSourceBytes, eraSourceSizeLimit, isEraSourceFile } from './era/source';
 
 /**
  * Default source size limit. Generated bundles and dependency archives above
@@ -15,19 +15,7 @@ export function sourceSizeLimit(filePath: string): number {
 
 /** Emuera EncodingHandler: strict UTF-8, then strict CP932; a UTF-8 BOM commits to UTF-8. */
 export function decodeSourceBytes(bytes: Buffer, filePath: string): string {
-  if (!isEraSourceFile(filePath)) return bytes.toString('utf8');
-  const { primary, fallback } = getEraProfile().profile.encoding;
-  const decoder = new TextDecoder(primary, { fatal: true });
-  if (bytes[0] === 0xef && bytes[1] === 0xbb && bytes[2] === 0xbf) return decoder.decode(bytes);
-  // StreamReader also recognizes UTF-16 BOMs before validating UTF-8.
-  if (bytes[0] === 0xff && bytes[1] === 0xfe) return new TextDecoder('utf-16le', { fatal: true }).decode(bytes);
-  if (bytes[0] === 0xfe && bytes[1] === 0xff) return new TextDecoder('utf-16be', { fatal: true }).decode(bytes);
-  try {
-    return decoder.decode(bytes);
-  } catch (error) {
-    if (!(error instanceof TypeError)) throw error;
-    return new TextDecoder(fallback, { fatal: true }).decode(bytes);
-  }
+  return decodeEraSourceBytes(bytes, filePath);
 }
 
 /**
@@ -59,15 +47,20 @@ export function indexedHashInput(size: number, content: () => string, filePath =
  * gigabytes of heap. Checked on the open file: looking the path up twice is a
  * quarter of the read. O_NONBLOCK keeps a FIFO with no writer from parking the
  * open itself. Throws what a failed open or read throws.
- * A project-relative filePath retains the same Era limit used during extraction.
+ * A project-relative filePath retains the same Era limit and encoding used during extraction.
  */
 export function readSourceText(file: string, encoding: BufferEncoding = 'utf-8', filePath = ''): string | null {
-  if (!fs.statSync(file).isFile()) return null;
-  const { bytes } = readBoundedSourceSync(file, filePath);
-  if (bytes === null) return null;
-  return encoding === 'utf-8' || encoding === 'utf8'
-    ? decodeSourceBytes(bytes, filePath)
-    : bytes.toString(encoding);
+  const fd = fs.openSync(file, fs.constants.O_RDONLY | (fs.constants.O_NONBLOCK ?? 0));
+  try {
+    const stats = fs.fstatSync(fd);
+    if (!stats.isFile() || stats.size > sourceSizeLimit(filePath)) return null;
+    if ((encoding === 'utf-8' || encoding === 'utf8') && isEraSourceFile(filePath)) {
+      return decodeEraSourceBytes(fs.readFileSync(fd), filePath);
+    }
+    return fs.readFileSync(fd, encoding);
+  } finally {
+    fs.closeSync(fd);
+  }
 }
 
 /** A source file's stats, and its bytes when they are within the limit (null = oversize). */

@@ -21,9 +21,9 @@
 
 运行要求为 Node `>=22.13.0 <25.0.0`，最低版本依据 [Node SQLite 文档](https://nodejs.org/docs/latest-v22.x/api/sqlite.html) 的免实验开关接口。源码入口是本仓库 `src/`；编译 CLI 入口为 `dist/bin/codegraph.js`，源码改动不会自动更新它；部署入口是目标目录 `current/bin/codegraph.cmd`（或同名 shell launcher），调用 `current/node.exe` 和 `current/lib-era/dist/bin/codegraph.js`，不使用系统 Node。
 
-本机可用 Node 24.22.1 部署：`pwsh scripts/era/deploy.ps1 -NodePath D:/ProgramData/scoop/apps/nodejs-lts/24.22.1/node.exe`。`-NodePath` 同时选择构建子进程和随包分发的运行时，脚本退出时还原进程 PATH。
+当系统默认 `node` 为 25+ 时，可显式指定本机 Node 22/24 二进制部署（如复用已安装的运行时）：`pwsh scripts/era/deploy.ps1 -NodePath "$env:LOCALAPPDATA\codegraph\current\node.exe"`。`-NodePath` 直接驱动构建子进程（`npm-cli.js` 与 `tsc`）及随包分发的运行时，同路径时自动跳过 `node.exe` 自拷贝，并在退出时还原进程 PATH。
 
-`install.ps1`、`install.sh` 及上游自动升级面向上游发行版，不是此 Era fork 的更新入口，不应用其覆盖 `lib-era`。
+`install.ps1`、`install.sh` 面向上游发行版；由 `deploy.ps1` 构建的 `-era` 版本会自动关闭上游更新检查并拒绝 `codegraph upgrade`，避免覆盖 `lib-era`。
 
 CSV/解码语义依据为引擎 `ConstantData.loadDataTo`（数字行覆盖，再按数字升序构建 `nameToIntDics`）和 `EncodingHandler.DetectEncoding`（验证 UTF-8 后选择 CP932，使用异常回退）。原游戏源码与二进制仅作为只读研究输入。
 

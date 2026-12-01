@@ -33,6 +33,7 @@ import * as path from 'path';
 import * as os from 'os';
 import { resolveLatestVersion, isUpdateAvailable, parseSemver } from './index';
 import { CodeGraphPackageVersion } from '../mcp/version';
+import { isEraBuild } from '../era/source';
 
 /** Re-check the release feed after this long (successful checks). */
 export const UPDATE_CHECK_TTL_MS = 24 * 60 * 60 * 1000;
@@ -86,8 +87,11 @@ function envTruthy(raw: string | undefined): boolean {
  * True when the update check must not run at all — no network call, no
  * notice. `DO_NOT_TRACK` uses the same truthiness the telemetry opt-out does.
  */
-export function updateCheckDisabled(env: NodeJS.ProcessEnv = process.env): boolean {
-  return envTruthy(env.CODEGRAPH_NO_UPDATE_CHECK) || envTruthy(env.DO_NOT_TRACK);
+export function updateCheckDisabled(
+  env: NodeJS.ProcessEnv = process.env,
+  currentVersion: string = CodeGraphPackageVersion,
+): boolean {
+  return envTruthy(env.CODEGRAPH_NO_UPDATE_CHECK) || envTruthy(env.DO_NOT_TRACK) || isEraBuild(currentVersion);
 }
 
 export function updateCheckCachePath(dir: string): string {
@@ -167,7 +171,7 @@ function cacheIsFresh(cache: UpdateCheckCacheFile | null, nowMs: number): boolea
  */
 export async function refreshUpdateCheck(deps: UpdateCheckDeps = {}): Promise<string | null> {
   const d = resolveDeps(deps);
-  if (updateCheckDisabled(d.env)) return null;
+  if (updateCheckDisabled(d.env, d.currentVersion)) return null;
 
   const cached = readUpdateCheckCache(d.dir);
   const nowMs = d.now();
@@ -208,7 +212,7 @@ let noticeMemo: { at: number; value: string | null } | null = null;
  */
 export function getUpdateNotice(deps: UpdateCheckDeps = {}): string | null {
   const d = resolveDeps(deps);
-  if (updateCheckDisabled(d.env)) return null;
+  if (updateCheckDisabled(d.env, d.currentVersion)) return null;
 
   const useMemo = deps.dir === undefined && deps.now === undefined;
   const nowMs = d.now();

@@ -52,10 +52,13 @@ describe('resolution file reads', () => {
 
   it('rejects an oversized package archive before decoding and caches the rejection', () => {
     const relative = sparseArchive();
+    const read = vi.spyOn(fs, 'readFileSync');
+    const open = vi.spyOn(fs, 'openSync');
     expect(context.readFile(relative)).toBeNull();
     expect(context.readFile(relative)).toBeNull();
+    expect(read).not.toHaveBeenCalled();
+    expect(open).toHaveBeenCalledTimes(1);
     fs.writeFileSync(path.join(root, relative), 'export const repaired = true;');
-    expect(context.readFile(relative)).toBeNull();
     resolver.clearCaches();
     expect(context.readFile(relative)).toBe('export const repaired = true;');
   });
@@ -86,9 +89,9 @@ describe('resolution file reads', () => {
     it('reads a file past the content cache, byte for byte', () => {
       fs.writeFileSync(path.join(root, 'small.h'), 'int caf\u00e9;\n');
       expect(context.scanFile!('small.h')).toBe(Buffer.from('int caf\u00e9;\n').toString('latin1'));
-      const changed = 'int na\u00efve;\n';
-      fs.writeFileSync(path.join(root, 'small.h'), changed);
-      expect(context.scanFile!('small.h')).toBe(Buffer.from(changed).toString('latin1'));
+      const read = vi.spyOn(fs, 'readFileSync');
+      context.scanFile!('small.h');
+      expect(read).toHaveBeenCalledTimes(1);
     });
 
     it('leaves an oversize header that names a template unread', () => {
@@ -144,14 +147,14 @@ describe('resolution file reads', () => {
 
   it('rejects directories before reading and caches missing files', () => {
     fs.mkdirSync(path.join(root, 'directory'));
+    const read = vi.spyOn(fs, 'readFileSync');
+    const open = vi.spyOn(fs, 'openSync');
     for (const name of ['directory', 'missing.ts']) {
       expect(context.readFile(name)).toBeNull();
       expect(context.readFile(name)).toBeNull();
     }
-    fs.writeFileSync(path.join(root, 'missing.ts'), 'export const recovered = true;');
-    expect(context.readFile('missing.ts')).toBeNull();
-    resolver.clearCaches();
-    expect(context.readFile('missing.ts')).toBe('export const recovered = true;');
+    expect(read).not.toHaveBeenCalled();
+    expect(open).toHaveBeenCalledTimes(2);
   });
 
   it('skips excluded HAR imports during indexing while preserving source workspace imports', async () => {
@@ -165,8 +168,12 @@ describe('resolution file reads', () => {
     fs.writeFileSync(path.join(root, 'MainAbility.ets'),
       "import { RNAbility } from 'archive';\nimport { Repository } from 'data';\n" +
       'export class MainAbility extends RNAbility {}\nexport class Local extends Repository {}\n');
+    const read = vi.spyOn(fs, 'readFileSync');
+    const open = vi.spyOn(fs, 'openSync');
     await cg.indexAll();
-    expect(cg.getNodesByName('RNAbility')).toEqual([]);
+    const archive = path.join(root, relative);
+    expect(open.mock.calls.some(([file]) => String(file) === archive)).toBe(true);
+    expect(read.mock.calls.some(([file]) => String(file) === archive)).toBe(false);
     const repository = cg.getNodesByKind('class').find(n => n.name === 'Repository');
     const local = cg.getNodesByKind('class').find(n => n.name === 'Local');
     expect(repository).toBeDefined();

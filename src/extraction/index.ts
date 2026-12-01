@@ -37,8 +37,15 @@ import { createYielder, type MaybeYield } from '../resolution/cooperative-yield'
 import { resurrectRefFromDroppedEdge } from '../resolution/resurrect-ref';
 import { createImportReader, reopenReferencesThroughRemovedFiles } from '../resolution/module-importers';
 import { sourceSizeLimit, oversizeStamp, readBoundedSource, readBoundedSourceSync, decodeSourceBytes } from '../file-limits';
-import { getEraProfile, isEraSourceFile, isEraScriptFile, isEraCharaCsv } from '../era';
+import { getEraProfile, isEraSourceFile, isEraScriptFile, isEraCharaCsv, mayBeEraSourceFile } from '../era';
 export { oversizeStamp };
+
+function hasEraTree(paths: Iterable<string>): boolean {
+  for (const p of paths) {
+    if (mayBeEraSourceFile(p)) return true;
+  }
+  return false;
+}
 
 /**
  * Number of files to read in parallel during indexing.
@@ -2262,7 +2269,8 @@ export class ExtractionOrchestrator {
           try {
             // Framework detectors scan source by name; a file over the size
             // limit was never indexed and must not be decoded here either (#1910).
-            known.content = readBoundedSourceSync(known.full, relativePath).bytes?.toString('utf8') ?? null;
+            const bounded = readBoundedSourceSync(known.full, relativePath).bytes;
+            known.content = bounded ? decodeSourceBytes(bounded, relativePath) : null;
           } catch {
             known.content = null;
           }
@@ -3002,7 +3010,7 @@ export class ExtractionOrchestrator {
           // Bounded like the first read: the file may have grown since (#1910).
           const bytes = (await readBoundedSource(fullPath, filePath)).bytes;
           if (bytes === null) continue;
-          content = bytes.toString('utf8');
+          content = decodeSourceBytes(bytes, filePath);
         } catch {
           continue;
         }
@@ -3056,7 +3064,7 @@ export class ExtractionOrchestrator {
             if (!fullPath) continue;
             const bytes = (await readBoundedSource(fullPath, filePath)).bytes;
             if (bytes === null) continue;
-            fullContent = bytes.toString('utf8');
+            fullContent = decodeSourceBytes(bytes, filePath);
           } catch {
             continue;
           }
@@ -3104,7 +3112,9 @@ export class ExtractionOrchestrator {
     // Shut down the parse worker pool.
     if (pool) await pool.destroy();
 
-    if (!errors.some(e => e.severity === 'error')) this.queries.setMetadata('era_profile', JSON.stringify(getEraProfile().profile));
+    if (!errors.some(e => e.severity === 'error') && hasEraTree(this.queries.getAllFilePaths())) {
+      this.queries.setMetadata('era_profile', getEraProfile().digest);
+    }
     return {
       success: filesIndexed > 0 || errors.filter((e) => e.severity === 'error').length === 0,
       filesIndexed,
@@ -3809,9 +3819,9 @@ export class ExtractionOrchestrator {
     onFileChange?: (filePath: string, content?: string) => void
   ): Promise<SyncResult> {
     await initGrammars(); // Initialize WASM runtime (grammars loaded lazily below)
-    const eraProfile = JSON.stringify(getEraProfile().profile);
-    const profileChanged = this.queries.getMetadata('era_profile') !== eraProfile &&
-      this.queries.getAllFilePaths().some(p => isEraScriptFile(p) || /^csv\//i.test(p.replace(/\\/g, '/')));
+    const hasEra = hasEraTree(this.queries.getAllFilePaths());
+    const eraDigest = hasEra ? getEraProfile().digest : null;
+    const profileChanged = eraDigest !== null && this.queries.getMetadata('era_profile') !== eraDigest;
     // A profile can change which CSVs are source at all. Reconcile removals as
     // well as reparsing; a watcher's narrow filesystem list cannot express that.
     if (profileChanged) scopedPaths = undefined;
@@ -4099,7 +4109,9 @@ export class ExtractionOrchestrator {
       const pause = backpressure?.();
       if (pause) await pause;
     }
-    if (failedFilePaths.length === 0) this.queries.setMetadata('era_profile', eraProfile);
+    if (failedFilePaths.length === 0 && (eraDigest !== null || hasEraTree(filesToIndex))) {
+      this.queries.setMetadata('era_profile', eraDigest ?? getEraProfile().digest);
+    }
     this.eraDependencyReparse.clear();
 
     for (const filePath of indexedFromSkip) {
