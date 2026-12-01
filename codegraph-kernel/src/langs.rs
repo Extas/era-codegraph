@@ -28,23 +28,43 @@ extern "C" {
 extern "C" {
     fn tree_sitter_scala() -> *const ();
 }
-// Vendored dart grammar (build.rs-compiled C — UserNobody14 d4d8f3e; the
+// Vendored dart grammar (build.rs-compiled C — UserNobody14 0038280; the
 // crates.io crate is a different-lineage fork; see grammars/dart).
 extern "C" {
     fn tree_sitter_dart() -> *const ();
 }
-// Vendored swift grammar (build.rs-compiled C — crate 0.7.3's src/ with a
-// one-line scanner fix the crate's own build lacks on Windows; see
-// grammars/swift and docs/grammars/tree-sitter-swift.md).
+// Vendored swift grammar (build.rs-compiled C — crate 0.7.4's src/ with the
+// scanner patch the wasm needs; see grammars/swift and
+// docs/grammars/tree-sitter-swift.md).
 extern "C" {
     fn tree_sitter_swift() -> *const ();
+}
+// Vendored nix grammar (build.rs-compiled C — 3d0173d regenerated at ABI 15,
+// the generation the vendored wasm was built from; see grammars/nix and the
+// nix checklist).
+extern "C" {
+    fn tree_sitter_nix() -> *const ();
+}
+// Vendored vbnet grammar (build.rs-compiled C — govindbanura@538b708 plus
+// docs/grammars/tree-sitter-vbnet.patch, regenerated; the shipped wasm
+// rebuilds byte-identical from the same sources; see grammars/vbnet).
+extern "C" {
+    fn tree_sitter_vbnet() -> *const ();
+}
+// Vendored terraform grammar (build.rs-compiled C — tree-sitter-hcl v1.2.0's
+// terraform dialect; see grammars/terraform and the terraform checklist).
+extern "C" {
+    fn tree_sitter_terraform() -> *const ();
 }
 
 /// Languages this kernel binary can extract (reported by contractInfo;
 /// TS-side routing policy decides what actually routes).
-pub const LANGUAGES: [&str; 20] = [
+pub const LANGUAGES: [&str; 23] = [
     "typescript", "tsx", "javascript", "jsx", "java", "python", "go", "c", "cpp", "rust",
     "csharp", "ruby", "php", "swift", "kotlin", "r", "lua", "luau", "scala", "dart",
+    "nix",
+    "vbnet",
+    "terraform",
 ];
 
 pub fn grammar_for(language: &str) -> Option<Language> {
@@ -71,13 +91,14 @@ pub fn grammar_for(language: &str) -> Option<Language> {
         // R7b: v0.24.2, the full HTML-interleaving variant — LANGUAGE_PHP,
         // NEVER LANGUAGE_PHP_ONLY (which errors on leading HTML).
         "php" => Some(tree_sitter_php::LANGUAGE_PHP.into()),
-        // R7b: crate 0.7.3's src/, the sources the vendored wasm is built
-        // from (table identity by construction; see grammars.ts), compiled in
-        // build.rs with the scanner's `try!` fix (`1ULL << FAKE_TRY_BANG`).
+        // R7b: crate 0.7.4's src/ (#3212), the sources the vendored wasm is
+        // built from (table identity by construction; see grammars.ts),
+        // compiled in build.rs with the same scanner patch.
         "swift" => {
             Some(unsafe { tree_sitter_language::LanguageFn::from_raw(tree_sitter_swift) }.into())
         }
-        // R7b: fwcd 0.3.8, vendored C compiled in build.rs (crate unusable).
+        // R7b: fwcd main@d6af96d (#3410), vendored C compiled in build.rs
+        // (no crate carries it).
         "kotlin" => {
             Some(unsafe { tree_sitter_language::LanguageFn::from_raw(tree_sitter_kotlin) }.into())
         }
@@ -97,10 +118,29 @@ pub fn grammar_for(language: &str) -> Option<Language> {
         "scala" => {
             Some(unsafe { tree_sitter_language::LanguageFn::from_raw(tree_sitter_scala) }.into())
         }
-        // R7b batch 4: UserNobody14 d4d8f3e vendored C compiled in build.rs
-        // (same commit as the byte-copied tree-sitter-wasms 0.1.13 artifact).
+        // UserNobody14 0038280 vendored C compiled in build.rs, the sources
+        // the vendored wasm is built from (#3270).
         "dart" => {
             Some(unsafe { tree_sitter_language::LanguageFn::from_raw(tree_sitter_dart) }.into())
+        }
+        // nix-community 3d0173d regenerated at ABI 15 (tree-sitter-cli
+        // 0.25.10), vendored C compiled in build.rs — the parser.c the
+        // vendored wasm was built from (nix checklist §Grammar prep).
+        "nix" => {
+            Some(unsafe { tree_sitter_language::LanguageFn::from_raw(tree_sitter_nix) }.into())
+        }
+        // govindbanura 538b708 + this repo's patch, generated with
+        // tree-sitter-cli 0.25.10, vendored C compiled in build.rs — the
+        // sources the shipped wasm rebuilds byte-identical from.
+        "vbnet" => {
+            Some(unsafe { tree_sitter_language::LanguageFn::from_raw(tree_sitter_vbnet) }.into())
+        }
+        // tree-sitter-hcl v1.2.0's terraform dialect, vendored C compiled in
+        // build.rs: no crate carries the dialect (crates.io tree-sitter-hcl
+        // is 1.1.0 and HCL-only). parser.c is the tag's grammar regenerated
+        // at ABI 14, as upstream's npm release built the shipped wasm.
+        "terraform" => {
+            Some(unsafe { tree_sitter_language::LanguageFn::from_raw(tree_sitter_terraform) }.into())
         }
         _ => None,
     }

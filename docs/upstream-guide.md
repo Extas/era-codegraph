@@ -1,6 +1,6 @@
 # Upstream CodeGraph Technical Reference
 
-Preserved architectural and test-suite notes from upstream `colbymchenry/codegraph` (`01a49312`) for reference when merging `upstream/main` or debugging engine seams. Not auto-loaded into agent context; repo-local Era fork rules live in [../AGENTS.md](../AGENTS.md).
+Preserved architectural and test-suite notes from upstream `colbymchenry/codegraph` (`dc0d6caa`) for reference when merging `upstream/main` or debugging engine seams. Not auto-loaded into agent context; repo-local Era fork rules live in [../AGENTS.md](../AGENTS.md).
 
 ## Build & Vitest Layout
 

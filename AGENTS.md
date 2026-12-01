@@ -1,6 +1,6 @@
 # era-codegraph 仓库约定
 
-本仓是基于 `colbymchenry/codegraph` 的个人 Era / Emuera 静态分析与代码图谱 fork，使用 `git` 管理版本（`origin` 为 `Extas/era-codegraph`，只读维护上游 `upstream` 为 `colbymchenry/codegraph`，当前合并基线 `01a49312`）。功能说明见 [README.md](README.md)，上游引擎分层与测试参考见 [docs/upstream-guide.md](docs/upstream-guide.md)。
+本仓是基于 `colbymchenry/codegraph` 的个人 Era / Emuera 静态分析与代码图谱 fork，使用 `git` 管理版本（`origin` 为 `Extas/era-codegraph`，只读维护上游 `upstream` 为 `colbymchenry/codegraph`，当前合并基线 `dc0d6caa`）。功能说明见 [README.md](README.md)，上游引擎分层与测试参考见 [docs/upstream-guide.md](docs/upstream-guide.md)。
 
 ## 维护边界与架构不变量
 

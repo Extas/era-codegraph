@@ -13,10 +13,11 @@
  * 3. extraction/grammars.ts delegates Era recognition/support/display names.
  * 4. extraction/tree-sitter.ts dispatches grammarless Era extraction.
  * 5. file-limits.ts applies Era decoding and limits via `./source`;
- *    extraction/index, mcp/tools, mcp/answer-freshness, resolution/index,
- *    bin/codegraph and ui-server/api/{flow,source} pass project-relative paths.
- *    extraction/index records a 64-byte profile digest only for Era projects
- *    and reparses dependent Era files when CSV/profile facts change.
+ *    extraction/index, graph/file-drift, mcp/tools, mcp/answer-freshness,
+ *    resolution/index, bin/codegraph and ui-server/api/{flow,source} pass
+ *    project-relative paths. extraction/index records a 64-byte profile digest
+ *    only for Era projects and reparses dependent Era files when CSV/profile
+ *    facts change.
  * 6. resolution/frameworks/index.ts appends eraResolver.
  * 7. resolution/callback-synthesizer.ts appends eraDispatchPass and its input gate;
  *    graph/synthesized-hop.ts formats era-dispatch hops.

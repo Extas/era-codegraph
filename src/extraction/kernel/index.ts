@@ -16,9 +16,11 @@
 
 import type { ExtractionResult, Language } from '../../types';
 import { commonJsRequireRefs } from '../commonjs-requires';
+import { indexParseBudgetMs, parseTimeoutResult } from '../parse-budget';
 import { EXTRACTORS } from '../languages';
 import { getKernel, kernelSupports } from './loader';
 import { decodeExtractBuffers } from './decode';
+import { pushAll } from '../../utils';
 import {
   KERNEL_ABI_VERSION as LAYOUT_ABI,
   META as LAYOUT_META,
@@ -111,6 +113,27 @@ const DEFAULT_ROUTED: ReadonlySet<Language> = new Set<Language>([
   // --max-deferral 0.3; the RATE, not the count, is the signal (flutter
   // HEAD drifts).
   'dart',
+  // Milestone 1 of the all-Rust engine (2026-11-30): parity swept 0-diff on
+  // nix-darwin / home-manager / ALL of nixpkgs + full-init dump-diffs
+  // byte-identical. Nix error incidence is 0.00% (0 of ~50,000 files across
+  // the three) — any deferral on a nix sweep is a walker-bug signal.
+  'nix',
+  // Rust-port milestone 1 (2026-11-30): parity swept 0-diff on CompactGUI/
+  // PolicyPlus/PCL/staxrip/SCrawler + roslyn's VB compiler (1,552 clean files,
+  // full objects in order) + full-init dump-diffs byte-identical. The native
+  // grammar is the patched govindbanura revision the shipped wasm rebuilds
+  // byte-identical from. Error incidence 0–13% both-arm grammar reality
+  // (column-0 GoTo labels, `x!Key` dictionary access, unsupported `Default`
+  // members) — SCrawler/PCL sweeps use --max-deferral 0.2; a deferral JUMP is
+  // the bug signal. preParse (the appended final newline) rides the hoist.
+  'vbnet',
+  // Milestone 1 (2026-11-30): parity swept 0-diff on terraform-aws-vpc /
+  // terraform-google-kubernetes-engine / cloudposse terraform-aws-components
+  // + terraform-aws-eks and opentofu's .tf/.tfvars/.tofu files (4,004 clean
+  // files byte-parity of 4,007) + full-init dump-diffs byte-identical ×4. Error incidence is
+  // ~0% (the only deferrals are opentofu's deliberately invalid testdata,
+  // both-arm): any deferral on an ordinary module sweep is a walker-bug signal.
+  'terraform',
 ]);
 
 /**
@@ -150,6 +173,19 @@ function preParsedSource(filePath: string, source: string, language: Language): 
  */
 function keepsReExportsAsWritten(source: string, pre: string, language: Language): boolean {
   return pre !== source && EXTRACTORS[language]?.reExportAsWritten?.(source) === true;
+}
+
+/**
+ * Whether the kernel stored a stand-in that the language's `preParse` wrote
+ * where the file writes something else (`readAsWritten`: a reserved word as a
+ * JSX name, #3498). The kernel reads the bytes it parsed, so the file is then
+ * the wasm extractor's, which reads it as written. Nearly every such file
+ * stores none: the renamed word is an attribute's name in a function's body.
+ */
+function storesStandIn(source: string, pre: string, language: Language, arena: Buffer): boolean {
+  if (pre === source) return false;
+  const extractor = EXTRACTORS[language];
+  return extractor?.standInStored?.(arena) === true;
 }
 
 /** Each re-export import node's signature, read from `source` by the node's span. */
@@ -199,6 +235,21 @@ const warned = new Set<string>();
  */
 let deferSlot: { filePath: string; source: string; language: Language; pre: string } | null = null;
 
+/**
+ * One-slot timeout memo, beside deferSlot: the LAST file whose native parse
+ * ran past its budget (`timeout:`, #3274). Its decoded-path retry answers
+ * from here instead of parsing again, and no file that times out takes the
+ * wasm path, which runs the same tree-sitter and would only spend the budget
+ * a second time.
+ */
+let timeoutSlot: { filePath: string; source: string; language: Language; budgetMs: number } | null = null;
+
+/** The budget a just-timed-out file ran past, if it matches. */
+function takeTimedOut(filePath: string, source: string, language: Language): number | null {
+  return timeoutSlot && timeoutSlot.filePath === filePath && timeoutSlot.source === source &&
+    timeoutSlot.language === language ? timeoutSlot.budgetMs : null;
+}
+
 /** The hoisted preParse output for a just-deferred file, if it matches. */
 export function takeDeferredPreParse(
   filePath: string,
@@ -242,14 +293,20 @@ export function tryKernelExtractRaw(
   const kernel = getKernel();
   if (!kernel) return null;
   if (takeDeferredPreParse(filePath, source, language) !== null) return null; // already deferred
+  if (takeTimedOut(filePath, source, language) !== null) return null; // already timed out
   const pre = preParsedSource(filePath, source, language);
   // Its signatures come from the source as written, which needs the decoded path.
   if (keepsReExportsAsWritten(source, pre, language)) return null;
+  const budgetMs = indexParseBudgetMs(pre.length);
   try {
-    const buffers = kernel.extractFile(filePath, pre, language);
+    const buffers = kernel.extractFile(filePath, pre, language, budgetMs);
     const meta = buffers.meta;
     if (meta.readUInt8(LAYOUT_META.version) !== LAYOUT_ABI) {
       throw new Error(`kernel buffer ABI ${meta.readUInt8(0)} != expected ${LAYOUT_ABI}`);
+    }
+    if (storesStandIn(source, pre, language, buffers.arena)) {
+      deferSlot = { filePath, source, language, pre };
+      return null;
     }
     const counts = {
       nodes: meta.readUInt32LE(LAYOUT_META.nodeCount),
@@ -269,6 +326,11 @@ export function tryKernelExtractRaw(
     const message = err instanceof Error ? err.message : String(err);
     if (message.includes('defer:')) {
       deferSlot = { filePath, source, language, pre };
+      return null;
+    }
+    // The decoded path (extractFromSource) records the timeout from the slot.
+    if (message.startsWith('timeout:')) {
+      timeoutSlot = { filePath, source, language, budgetMs };
       return null;
     }
     if (!warned.has(language)) {
@@ -301,7 +363,7 @@ export function materializeKernelResult(
   );
   decoded.durationMs = result.durationMs;
   // References read beside the tables (a CommonJS `require`) ride on the transport.
-  if (result.unresolvedReferences.length > 0) decoded.unresolvedReferences.push(...result.unresolvedReferences);
+  if (result.unresolvedReferences.length > 0) pushAll(decoded.unresolvedReferences, result.unresolvedReferences);
   return decoded;
 }
 
@@ -321,15 +383,22 @@ export function tryKernelExtract(
   const kernel = getKernel();
   if (!kernel) return null;
   if (takeDeferredPreParse(filePath, source, language) !== null) return null; // already deferred
+  const timedOut = takeTimedOut(filePath, source, language);
+  if (timedOut !== null) return parseTimeoutResult(filePath, timedOut);
   const t0 = Date.now();
   const pre = preParsedSource(filePath, source, language);
+  const budgetMs = indexParseBudgetMs(pre.length);
   try {
-    const buffers = kernel.extractFile(filePath, pre, language);
+    const buffers = kernel.extractFile(filePath, pre, language, budgetMs);
+    if (storesStandIn(source, pre, language, buffers.arena)) {
+      deferSlot = { filePath, source, language, pre };
+      return null;
+    }
     const result = decodeExtractBuffers(buffers, filePath, language);
     if (keepsReExportsAsWritten(source, pre, language)) restoreReExportSignatures(result, source);
     POST_PASSES[language]?.(result, source);
     // Read beside the tables, as TreeSitterExtractor does (a CommonJS `require`).
-    result.unresolvedReferences.push(...commonJsRequireRefs(filePath, source, language));
+    pushAll(result.unresolvedReferences, commonJsRequireRefs(filePath, source, language));
     result.durationMs = Date.now() - t0;
     return result;
   } catch (err) {
@@ -340,6 +409,12 @@ export function tryKernelExtract(
     if (message.includes('defer:')) {
       deferSlot = { filePath, source, language, pre };
       return null;
+    }
+    // A parse that ran past its budget is the file's result: the wasm path
+    // runs the same tree-sitter and would spend the budget again.
+    if (message.startsWith('timeout:')) {
+      timeoutSlot = { filePath, source, language, budgetMs };
+      return parseTimeoutResult(filePath, budgetMs);
     }
     if (!warned.has(language)) {
       warned.add(language);

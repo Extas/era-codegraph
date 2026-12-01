@@ -32,9 +32,9 @@ describe('Era (Emuera) contract', () => {
   beforeAll(async () => {
     dir = fs.mkdtempSync(path.join(os.tmpdir(), 'era-game-'));
     fs.cpSync(FIXTURE, dir, { recursive: true });
-    // Hand-written dialogue crosses 1 MB because CJK costs three bytes a character.
+    // Hand-written dialogue crosses the 4 MB default limit because CJK costs three bytes a character.
     const line = 'PRINTL 「今天也辛苦了。明天也请多多指教。」\n';
-    const lines = line.repeat(Math.ceil((1.5 * 1024 * 1024) / Buffer.byteLength(line)));
+    const lines = line.repeat(Math.ceil((4.5 * 1024 * 1024) / Buffer.byteLength(line)));
     fs.writeFileSync(path.join(dir, BIG), `﻿@KOJO_BIG\n${lines}RETURN 0\n`);
     cg = await CodeGraph.init(dir);
     await cg.indexAll();
@@ -125,8 +125,8 @@ describe('Era (Emuera) contract', () => {
     expect(fn('EXEC_COM').decorators).toEqual(expect.arrayContaining(['branches:2', 'random', 'dynamic-dispatch:1']));
   });
 
-  it('indexes a >1 MB script under ERB/ (16 MB cap)', () => {
-    expect(fs.statSync(path.join(dir, BIG)).size).toBeGreaterThan(1024 * 1024);
+  it('indexes a >4 MB script under ERB/ (16 MB cap)', () => {
+    expect(fs.statSync(path.join(dir, BIG)).size).toBeGreaterThan(4 * 1024 * 1024);
     expect(fn('KOJO_BIG').filePath).toBe(BIG);
   });
 });
