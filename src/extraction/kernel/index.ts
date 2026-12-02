@@ -36,14 +36,25 @@ export { decodeExtractBuffers } from './decode';
  * per-language tracker in docs/design/rust-kernel-migration-plan.md §4).
  * Per-file safety valve regardless of routing: a file whose parse tree
  * contains ERRORS defers to the wasm extractor (error recovery differs
- * between UTF-8 and UTF-16 parsing — wasm's recovery is canonical).
+ * between UTF-8 and UTF-16 parsing — wasm's recovery is canonical), unless
+ * the language's error-tree policy lets the kernel parse the file again as
+ * UTF-16, which builds the reference's own tree, and read that
+ * (codegraph-kernel/src/tree.rs, docs/design/kernel-error-trees.md). Python
+ * and Java do so; the rest still defer.
  */
 const DEFAULT_ROUTED: ReadonlySet<Language> = new Set<Language>([
   'typescript',
   'tsx',
   'javascript',
   'jsx',
+  // Java reads its files with parse errors natively too (2026-12-02), on the
+  // same UTF-16 parse as Python, at parity in emission order
+  // (docs/design/kernel-error-trees.md): no Java file defers for a parse error.
   'java',
+  // Python reads its files with parse errors natively too (2026-12-02): the
+  // kernel parses them again as UTF-16, the reference's own tree, and is at
+  // parity on them in emission order (docs/design/kernel-error-trees.md), so
+  // no Python file defers for a parse error.
   'python',
   'go',
   // R7a (2026-07-17): parity swept 0-diff on redis/git/fmt/protobuf/ALS
@@ -184,6 +195,38 @@ const DEFAULT_ROUTED: ReadonlySet<Language> = new Set<Language>([
   // Signatures read the source as written: the route point passes it when
   // preParse changed the file (signatureSourceFor). A `.dfm`/`.fmx` form never
   // reaches the walker (isDelphiForm).
+  // Not 'cobol' (2026-12-01): the kernel has a COBOL walker at parity (0-diff
+  // on cics-genapp / CardDemo / CobolCraft / beg-cobol / proleap's NIST and
+  // dialect corpus), reachable with CODEGRAPH_KERNEL_LANGS=cobol or =all. A
+  // quarter to a half of real COBOL files have parse errors, and each pays a
+  // native parse before the wasm one. Extraction measured 3.66x/1.89x/1.40x/
+  // 1.16x of the reference on CardDemo/CobolCraft/proleap/cics-genapp but
+  // 0.95x on beg-cobol (57% of its files defer, each a small one whose error
+  // the parse recovers from, so the native parse runs to the end). The review
+  // measured twelve more: 3.55x to 1.26x on six, but 0.84x to 0.91x on five
+  // repositories of small files of which 28-67% defer (mapa, cobol-check,
+  // cobol-unit-test, COBOL-Roguelike, cobol-programming-course). It joins
+  // this set once the kernel extracts trees with errors itself, or the
+  // native parse of a deferring file stops early enough to cost less.
+  // Not 'cfscript' / 'cfquery' (2026-12-01): the kernel has a CFScript /
+  // CFQuery walker at parity for the parts of a CFML file the CFML extractor
+  // hands a grammar (a bare-script file, `<cfscript>` bodies and tag
+  // expressions as cfscript, `<cfquery>` bodies as cfquery), reached through
+  // extractWithGrammar: engine-path parity 0-diff on fw1 / coldbox-platform /
+  // Preside-CMS / cfwheels / farcrycore / Lucee and eight more repositories,
+  // full-init dumps byte-identical. Reachable with
+  // CODEGRAPH_KERNEL_LANGS=cfscript,cfquery or =all. A part with a parse
+  // error pays a native parse before the wasm one. Extraction (every CFML
+  // file on the engine path) re-measured on tree-sitter-cfml 0.26.46, whose
+  // trees hold far fewer errors (commandbox's deferrals went from 62 of 480
+  // kernel calls to 1): 1.34x-1.86x the reference's speed on ten of eleven
+  // repositories (fw1 1.85x, coldbox-platform 1.80x, Lucee 1.63x, ContentBox
+  // 1.51x, farcrycore 1.34x, commandbox 1.77x, Preside-CMS 1.70x, cfwheels
+  // 1.85x, TestBox 1.80x, qb 1.86x), but 0.74x on MasaCMS: one 1.5 MB zip
+  // archive named .cfm pays a native parse before the wasm one (1.31x
+  // without it). They join this set once the kernel extracts trees with
+  // errors itself, or a parse sure to hold an error stops early enough to
+  // cost less.
 ]);
 
 /**
